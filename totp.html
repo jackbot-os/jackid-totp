@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>JackID 动态码</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
+       background:#0b0f16;color:#e8eef8;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+  .box{width:100%;max-width:420px;padding:28px 22px;text-align:center}
+  .who{font-size:13px;color:#8b98ad;margin-bottom:14px}
+  .code{font-size:58px;font-weight:700;letter-spacing:8px;font-variant-numeric:tabular-nums;
+        color:#4a9eff;line-height:1.1;margin:6px 0 18px}
+  .bar{height:4px;border-radius:2px;background:#1c2533;overflow:hidden;margin:0 auto 10px;max-width:320px}
+  .bar i{display:block;height:100%;background:#4a9eff;width:100%;transition:width .25s linear}
+  .left{font-size:12px;color:#8b98ad}
+  .tip{font-size:12px;color:#5f6b7d;margin-top:26px;line-height:1.7}
+  .err{color:#ff8b8b;font-size:14px;line-height:1.7}
+  .code.gray{color:#33404f}
+</style>
+</head>
+<body>
+<div class="box">
+  <div class="who" id="who">JackID</div>
+  <div class="code" id="code">--- ---</div>
+  <div class="bar"><i id="bar"></i></div>
+  <div class="left" id="left"></div>
+  <div class="tip">把这个 6 位码填回 JackID 登录页。关掉页面就没了，不要截图发人。</div>
+  <div class="err" id="err"></div>
+</div>
+<script>
+(function(){
+  var A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+  function b32(s){
+    s = String(s).replace(/=+$/,'').replace(/[\s\-]/g,'').toUpperCase();
+    var out = [], val = 0, bits = 0, i, idx;
+    for(i = 0; i < s.length; i++){
+      idx = A.indexOf(s.charAt(i));
+      if(idx < 0) throw new Error('密钥里有不认识的字符：' + s.charAt(i));
+      val = (val << 5) | idx;
+      bits += 5;
+      if(bits >= 8){ out.push((val >>> (bits - 8)) & 0xff); bits -= 8; }
+    }
+    return out;
+  }
+
+  function rotl(n, s){ return ((n << s) | (n >>> (32 - s))) >>> 0; }
+
+  function sha1(msg){
+    var ml = msg.length;
+    var m = msg.slice();
+    m.push(0x80);
+    while(m.length % 64 !== 56) m.push(0);
+    var hi = Math.floor(ml / 536870912);
+    m.push((hi >>> 24) & 0xff, (hi >>> 16) & 0xff, (hi >>> 8) & 0xff, hi & 0xff);
+    var lo = (ml * 8) >>> 0;
+    m.push((lo >>> 24) & 0xff, (lo >>> 16) & 0xff, (lo >>> 8) & 0xff, lo & 0xff);
+
+    var H = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    var w = new Array(80), i, a, b, c, d, e, f, k, t, n;
+
+    for(i = 0; i < m.length; i += 64){
+      for(t = 0; t < 16; t++){
+        w[t] = (m[i + t*4] << 24) | (m[i + t*4 + 1] << 16) | (m[i + t*4 + 2] << 8) | m[i + t*4 + 3];
+      }
+      for(t = 16; t < 80; t++){
+        w[t] = rotl(w[t-3] ^ w[t-8] ^ w[t-14] ^ w[t-16], 1);
+      }
+      a = H[0]; b = H[1]; c = H[2]; d = H[3]; e = H[4];
+      for(t = 0; t < 80; t++){
+        if(t < 20){ f = (b & c) | ((~b) & d); k = 0x5A827999; }
+        else if(t < 40){ f = b ^ c ^ d; k = 0x6ED9EBA1; }
+        else if(t < 60){ f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
+        else { f = b ^ c ^ d; k = 0xCA62C1D6; }
+        n = (rotl(a, 5) + f + e + k + w[t]) >>> 0;
+        e = d; d = c; c = rotl(b, 30); b = a; a = n;
+      }
+      H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0;
+      H[3] = (H[3] + d) >>> 0; H[4] = (H[4] + e) >>> 0;
+    }
+
+    var out = [];
+    for(i = 0; i < 5; i++){
+      out.push((H[i] >>> 24) & 0xff, (H[i] >>> 16) & 0xff, (H[i] >>> 8) & 0xff, H[i] & 0xff);
+    }
+    return out;
+  }
+
+  function hmac(key, msg){
+    if(key.length > 64) key = sha1(key);
+    var k = new Array(64), i;
+    for(i = 0; i < 64; i++) k[i] = i < key.length ? key[i] : 0;
+    var ip = [], op = [];
+    for(i = 0; i < 64; i++){ ip.push(k[i] ^ 0x36); op.push(k[i] ^ 0x5c); }
+    return sha1(op.concat(sha1(ip.concat(msg))));
+  }
+
+  function totp(secret, unix){
+    var kb = b32(secret);
+    if(!kb.length) throw new Error('密钥是空的');
+    var c = Math.floor(unix / 30);
+    var msg = [0,0,0,0,(c>>>24)&255,(c>>>16)&255,(c>>>8)&255,c&255];
+    var h = hmac(kb, msg);
+    var o = h[19] & 15;
+    var n = ((h[o] & 127) << 24) | (h[o+1] << 16) | (h[o+2] << 8) | h[o+3];
+    var s = String(n % 1000000);
+    while(s.length < 6) s = '0' + s;
+    return s;
+  }
+
+  function pad6(s){ s = String(s); while(s.length < 6) s = '0' + s; return s; }
+
+  var params = {};
+  var raw = location.hash.replace(/^#/, '');
+  if(raw){
+    raw.split('&').forEach(function(pair){
+      var kv = pair.split('=');
+      if(kv[0]) params[decodeURIComponent(kv[0])] = decodeURIComponent(kv[1] || '');
+    });
+  }
+
+  var secret = params.s || params.secret || '';
+  var user = params.u || params.user || '';
+  var codeEl = document.getElementById('code');
+  var barEl = document.getElementById('bar');
+  var leftEl = document.getElementById('left');
+  var errEl = document.getElementById('err');
+  var whoEl = document.getElementById('who');
+
+  if(!secret){
+    errEl.textContent = '链接里没有密钥（地址里 #s= 后面那串）。回到 JackID 重新点一次二维码。';
+    codeEl.textContent = '------';
+    codeEl.className = 'code gray';
+    return;
+  }
+
+  if(user) whoEl.textContent = 'JackID · ' + user;
+
+  try { b32(secret); } catch(e){
+    errEl.textContent = e.message;
+    codeEl.textContent = '------';
+    codeEl.className = 'code gray';
+    return;
+  }
+
+  function tick(){
+    var now = Date.now() / 1000;
+    var step = Math.floor(now / 30);
+    var remain = 30 - (now - step * 30);
+    try{
+      codeEl.textContent = totp(secret, now);
+      codeEl.className = 'code';
+    }catch(e){
+      codeEl.textContent = '------';
+      errEl.textContent = e.message;
+    }
+    barEl.style.width = (remain / 30 * 100).toFixed(1) + '%';
+    leftEl.textContent = '还剩 ' + Math.ceil(remain) + ' 秒换下一个码';
+  }
+
+  tick();
+  setInterval(tick, 500);
+
+  window.jackidTOTP = function(secret, unix){ return totp(secret, unix); };
+})();
+</script>
+</body>
+</html>
